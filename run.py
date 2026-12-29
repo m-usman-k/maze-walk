@@ -2,6 +2,7 @@
 
     python run.py open         5x5 to 30x30, random walls
     python run.py labyrinth    15x15 to 41x41, narrow corridors
+    python run.py again        ask again about three failed mazes and keep the full answers
     python run.py report       print the saved scores
 """
 import json
@@ -17,6 +18,7 @@ from mazes import check, labyrinth, open_maze
 MODEL = "claude-haiku-5-5"
 RESULTS = Path(__file__).parent / "results"
 PER_SIZE = 8
+AGAIN = ((31, 7), (41, 4), (41, 6))  # size and number of the labyrinths for "again"
 SETS = {
     "open": (open_maze, (5, 10, 15, 20, 30)),
     "labyrinth": (labyrinth, (15, 21, 31, 41)),
@@ -39,9 +41,13 @@ def read_path(answer):
     return [(int(r), int(c)) for r, c in re.findall(r"\((\d+)\s*,\s*(\d+)\)", tail)]
 
 
+def maze_prompt(n, grid, start, goal):
+    return PROMPT.format(n=n, maze="\n".join(" ".join(row) for row in grid), s=start, g=goal)
+
+
 def solve(make, n, k):
     grid, start, goal, shortest = make(n, n * 100 + k)
-    prompt = PROMPT.format(n=n, maze="\n".join(" ".join(row) for row in grid), s=start, g=goal)
+    prompt = maze_prompt(n, grid, start, goal)
     t0 = time.time()
     answer = ask(MODEL, prompt)
     path = read_path(answer)
@@ -49,6 +55,12 @@ def solve(make, n, k):
     return {"n": n, "k": k, "maze": ["".join(row) for row in grid], "s": start, "g": goal,
             "shortest": shortest, "path": path, "right_steps": steps, "result": result,
             "sec": round(time.time() - t0)}
+
+
+def ask_again(job):
+    n, k = job
+    grid, start, goal, _ = labyrinth(n, n * 100 + k)
+    return {"n": n, "k": k, "text": ask(MODEL, maze_prompt(n, grid, start, goal))}
 
 
 def report(name):
@@ -64,6 +76,12 @@ def main():
     if mode == "report":
         for name in SETS:
             report(name)
+    elif mode == "again":
+        with ThreadPoolExecutor(3) as pool:
+            answers = list(pool.map(ask_again, AGAIN))
+        (RESULTS / "asked_again.json").write_text(json.dumps(answers, indent=1))
+        for answer in answers:
+            print(f"{answer['n']} x {answer['n']}, maze {answer['k']}: {answer['text'][:200]}\n")
     elif mode in SETS:
         make, sizes = SETS[mode]
         jobs = [(n, k) for n in sizes for k in range(PER_SIZE)]
